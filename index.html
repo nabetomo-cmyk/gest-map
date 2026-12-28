@@ -154,7 +154,7 @@ label.f span{font-weight:500;color:var(--soft);font-size:14px}
 // ===== Settings: filled in from the Google Form and the published sheet =====
 const CONFIG={
   formAction:'https://docs.google.com/forms/d/e/1FAIpQLSeeB47Ct1VY9G-gbqAr27DlLQf-9pvpBcrYuI0Gf2a8iEZzgw/formResponse',            // https://docs.google.com/forms/d/e/…/formResponse
-  entries:{code:'entry.129825713',city:'entry.64040317',shop:'entry.1022570766',pin:'entry.1223154071'}, // entry.123456 ids from the pre-filled link
+  entries:{code:'entry.129825713',city:'entry.64040317',shop:'entry.1022570766',pin:'entry.1223154071',key:'entry.1754535096'}, // entry.123456 ids from the pre-filled link
   csvUrl:'https://docs.google.com/spreadsheets/d/1tUo6PLfAKymFdAn-BoFMNWl36g0QdG4omL9jKYpjoks/gviz/tq?tqx=out:csv&gid=2058921434&headers=1'  // responses sheet (anyone with link can view)
 };
 // ============================================================================
@@ -174,7 +174,15 @@ const byCode={},byNum={};for(const x of C){byCode[x.c]=x;byNum[x.n]=x}
 const world=JSON.parse($('worldData').textContent);
 const features=topojson.feature(world,world.objects.countries).features.filter(f=>f.id!=='010');
 
-const shopId=(location.hash.slice(1)||new URLSearchParams(location.search).get('shop')||'').toLowerCase();
+// Shop and passphrase come from the in-store QR: …/#matenro&k=PASSPHRASE
+// The passphrase is never written in this page; the Google Form checks it.
+const hp=location.hash.slice(1).split('&'),qs=new URLSearchParams(location.search);
+const hk=new URLSearchParams(hp.filter(x=>x.includes('=')).join('&'));
+const shopId=(hp.find(x=>x&&!x.includes('='))||qs.get('shop')||'').toLowerCase();
+let passKey=(hk.get('k')||qs.get('k')||'').trim().slice(0,64);
+try{if(passKey)sessionStorage.setItem('gm.k',passKey);else passKey=sessionStorage.getItem('gm.k')||''}catch(e){}
+if(hk.get('k')||qs.get('k')){try{history.replaceState(null,'',location.pathname+(shopId?'#'+shopId:''))}catch(e){}}
+const canPin=!live||!!passKey;
 const shop=VENUES.find(v=>v.id===shopId)||null;
 if(shop)$('shopLine').textContent='Meow! Coffee Roastery · '+shop.en+' · '+shop.ja;
 
@@ -302,6 +310,7 @@ $('results').addEventListener('click',pick);$('chips').addEventListener('click',
 $('q').addEventListener('input',search);
 $('change').onclick=()=>{draft.tapped=false;$('q').value='';search();setPicked(null);$('q').focus()};
 function openSheet(code,ll){
+  if(!canPin){note('Please scan the QR code in the shop to add your pin. お店のQRコードから開くと、ピンを立てられます。');return}
   draft={code:null,tapped:!!ll,lon:ll?ll[0]:null,lat:ll?ll[1]:null};
   $('q').value='';$('city').value='';search();
   $('pickView').hidden=false;$('thanksView').hidden=true;$('sheet').hidden=false;
@@ -319,7 +328,7 @@ $('save').onclick=async()=>{
   const m={c:draft.code,city:$('city').value.trim().slice(0,40),v:shop?shop.id:'',t:Date.now(),pin:draft.tapped?[Math.round(draft.lon*100)/100,Math.round(draft.lat*100)/100]:null};
   if(live){
     const body=new URLSearchParams();const E=CONFIG.entries;
-    body.append(E.code,m.c);if(E.city)body.append(E.city,m.city);if(E.shop)body.append(E.shop,m.v);if(E.pin)body.append(E.pin,m.pin?m.pin.join(','):'');
+    body.append(E.code,m.c);if(E.key)body.append(E.key,passKey);if(E.city)body.append(E.city,m.city);if(E.shop)body.append(E.shop,m.v);if(E.pin)body.append(E.pin,m.pin?m.pin.join(','):'');
     try{await fetch(CONFIG.formAction,{method:'POST',mode:'no-cors',body})}
     catch(e){note('Your pin could not be sent. Please check your connection and try again. 送信できませんでした。');busy=false;$('save').disabled=false;return}
   }
