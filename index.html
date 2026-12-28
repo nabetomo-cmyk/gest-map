@@ -37,6 +37,15 @@ h1{font-size:clamp(32px,9vw,48px);line-height:1.05;margin:0;font-weight:800}
 #map path.sel{fill:var(--pin)}
 #map circle{fill:var(--pin);stroke:var(--pinline)}
 #map circle.me{fill:#ff4f7b}
+#map path.ln{fill:none;stroke:var(--pin);stroke-opacity:.2;stroke-linecap:round;pointer-events:none}
+#map path.ln.me{stroke:#ff4f7b;stroke-opacity:.75}
+#map path.ln.fly{animation:fly 1.8s cubic-bezier(.3,.7,.2,1) forwards}
+@keyframes fly{from{stroke-dashoffset:var(--len)}to{stroke-dashoffset:0}}
+#map circle.home{fill:var(--band);stroke:var(--pinline)}
+#map circle.ring{fill:none;stroke:#ff4f7b;opacity:0;transform-box:fill-box;transform-origin:center;pointer-events:none}
+#map circle.ring.go{animation:ring 1.2s ease-out 1.5s 2}
+@keyframes ring{0%{opacity:.9;transform:scale(1)}100%{opacity:0;transform:scale(4)}}
+@media (prefers-reduced-motion:reduce){#map path.ln.fly,#map circle.ring.go{animation:none}}
 .zoom{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
 .zoom button{width:44px;height:44px;border-radius:12px;border:1px solid var(--edge);background:var(--card);font-size:22px;font-weight:800}
 .hint{position:absolute;left:10px;bottom:10px;background:var(--card);border-radius:10px;padding:5px 10px;font-size:13px;color:var(--soft)}
@@ -190,13 +199,13 @@ let remote=[],mine=store.get('gm.mine')||[];
 let draft={code:null,tapped:false,lon:null,lat:null};
 
 // ---------- map ----------
-const svg=d3.select('#map'),gRoot=svg.append('g'),gLand=gRoot.append('g'),gDots=gRoot.append('g');
+const svg=d3.select('#map'),gRoot=svg.append('g'),gLand=gRoot.append('g'),gLines=gRoot.append('g'),gDots=gRoot.append('g');
 const proj=d3.geoEqualEarth().rotate([-150,0]),path=d3.geoPath(proj);
 let k=1;
 const rad=()=>5/Math.sqrt(k);
 const zoom=d3.zoom().scaleExtent([1,10]).clickDistance(8)
   .filter(e=>e.type==='wheel'||e.type==='dblclick'?false:(e.touches?e.touches.length>1||k>1:k>1||e.type==='mousedown'))
-  .on('zoom',e=>{k=e.transform.k;gRoot.attr('transform',e.transform);gDots.selectAll('circle').attr('r',rad).attr('stroke-width',1/k)});
+  .on('zoom',e=>{k=e.transform.k;gRoot.attr('transform',e.transform);gDots.selectAll('circle').attr('r',rad).attr('stroke-width',1/k);styleLines()});
 svg.call(zoom);
 const zt=s=>svg.transition().duration(250).call(zoom.scaleBy,s);
 $('zIn').onclick=()=>zt(1.8);$('zOut').onclick=()=>zt(1/1.8);
@@ -236,8 +245,43 @@ function all(){
   const extra=mine.filter(m=>Date.now()-m.t<30*6e4).map(m=>clean(m.c,m.city,m.v,m.pin&&m.pin.join(','),m.t,'me'+m.t)).filter(p=>p&&!remote.some(r=>r.c===p.c&&r.city===p.city&&Math.abs(r.t-p.t)<36*3600e3&&r.t>=p.t-36*3600e3&&remote.length));
   return remote.concat(extra);
 }
+// ---------- lines to Japan ----------
+// Each pin is joined to the shop in Japan; a new pin draws its line with a short animation.
+const HOME={matenro:[139.78,35.69],fujidana:[139.61,35.45],littlejapan:[139.79,35.70]};
+const homeOf=v=>HOME[v]||HOME[shop?shop.id:'']||[139.77,35.68];
+let flyKey=null;
+function arc(a,b){
+  const dx=b[0]-a[0],dy=b[1]-a[1],d=Math.hypot(dx,dy);if(d<6)return null;
+  const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2,lift=Math.min(.35*d,120),sgn=dx>0?-1:1;
+  return`M${a[0]},${a[1]}Q${mx+sgn*dy/d*lift*.2},${my-lift},${b[0]},${b[1]}`;
+}
+function styleLines(){
+  gLines.selectAll('path.ln').attr('stroke-width',d=>(d.p.key.startsWith('me')?2.2:1.2)/k);
+  gLines.selectAll('circle').attr('r',()=>4.5/Math.sqrt(k)).attr('stroke-width',1/k);
+}
+function drawLines(rows){
+  const lr=rows.map(r=>({p:r.p,d:arc(r.xy,proj(homeOf(r.p.v)))})).filter(r=>r.d).slice(-400);
+  const ln=gLines.selectAll('path.ln').data(lr,d=>d.p.key).join('path').attr('class',d=>d.p.key.startsWith('me')?'ln me':'ln').attr('d',d=>d.d);
+  const homes=[...new Set([shop?shop.id:''].concat(rows.map(r=>r.p.v)))].map(v=>({v,xy:proj(homeOf(v))}));
+  gLines.selectAll('circle.home').data(homes,d=>d.v).join('circle').attr('class','home').attr('cx',d=>d.xy[0]).attr('cy',d=>d.xy[1]);
+  styleLines();
+  if(flyKey){
+    const f=flyKey;flyKey=null;
+    let el=ln.filter(d=>d.p.key===f.key).node();
+    if(!el){const near=lr.filter(d=>d.p.c===f.c&&Math.abs(d.p.t-f.t)<15*6e4).sort((a,b)=>b.p.t-a.p.t)[0];if(near)el=ln.filter(d=>d===near).node()}
+    if(el&&el.getTotalLength){
+      const L=el.getTotalLength();el.parentNode.appendChild(el);
+      el.style.strokeDasharray=L;el.style.setProperty('--len',L);el.classList.remove('fly');void el.getBBox();el.classList.add('fly');
+      el.addEventListener('animationend',()=>{el.classList.remove('fly');el.style.strokeDasharray=''},{once:true});
+      const h=proj(homeOf(shop?shop.id:''));
+      const ring=gLines.selectAll('circle.ring').data([0]).join('circle').attr('class','ring').attr('cx',h[0]).attr('cy',h[1]).attr('r',6/Math.sqrt(k)).attr('stroke-width',2/k);
+      ring.classed('go',false);void ring.node().getBBox();ring.classed('go',true);
+    }
+  }
+}
 function drawDots(){
   const rows=all().map(p=>({p,xy:where(p)&&proj(where(p))})).filter(r=>r.xy);
+  drawLines(rows);
   gDots.selectAll('circle').data(rows,d=>d.p.key).join('circle')
     .attr('cx',d=>d.xy[0]).attr('cy',d=>d.xy[1]).attr('r',rad).attr('stroke-width',1/k)
     .classed('me',d=>d.p.key.startsWith('me'));
@@ -316,7 +360,8 @@ function openSheet(code,ll){
   $('pickView').hidden=false;$('thanksView').hidden=true;$('sheet').hidden=false;
   setPicked(code);if(!code)$('q').focus();
 }
-function closeSheet(){$('sheet').hidden=true;render()}
+let flyNext=null;
+function closeSheet(){$('sheet').hidden=true;flyKey=flyNext;flyNext=null;render()}
 $('addBtn').onclick=()=>openSheet(null,null);
 $('cancel').onclick=closeSheet;$('tDone').onclick=closeSheet;
 $('sheet').addEventListener('click',e=>{if(e.target===$('sheet'))closeSheet()});
@@ -332,7 +377,7 @@ $('save').onclick=async()=>{
     try{await fetch(CONFIG.formAction,{method:'POST',mode:'no-cors',body})}
     catch(e){note('Your pin could not be sent. Please check your connection and try again. 送信できませんでした。');busy=false;$('save').disabled=false;return}
   }
-  mine.push(m);mine=mine.slice(-20);store.set('gm.mine',mine);
+  mine.push(m);mine=mine.slice(-20);store.set('gm.mine',mine);flyNext={key:'me'+m.t,c:m.c,t:m.t};
   const x=byCode[m.c];
   $('tFlag').textContent=flag(m.c);
   $('tLine').textContent=shop?`Your pin from ${x.en} is on the ${shop.en} map. ${shop.ja}の地図に、${x.ja}のピンが立ちました。`:`Your pin from ${x.en} is on the map. ${x.ja}のピンが立ちました。`;
